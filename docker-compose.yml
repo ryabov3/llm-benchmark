@@ -1,0 +1,89 @@
+services:
+  ollama:
+    image: ollama/ollama:latest
+    container_name: tz-bench-ollama
+    dns:
+      - 77.88.8.8
+      - 8.8.8.8
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama_data:/root/.ollama
+    environment:
+      - NVIDIA_VISIBLE_DEVICES=all
+      - NVIDIA_DRIVER_CAPABILITIES=compute,utility
+      - OLLAMA_FLASH_ATTENTION=1
+      - OLLAMA_KV_CACHE_TYPE=q8_0
+      - OLLAMA_MAX_LOADED_MODELS=1
+      - OLLAMA_NUM_PARALLEL=1
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    restart: unless-stopped
+
+  ollama-pull:
+    image: ollama/ollama:latest
+    container_name: tz-bench-ollama-pull
+    depends_on:
+      - ollama
+    environment:
+      - OLLAMA_HOST=http://ollama:11434
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        echo "Ожидание запуска Ollama (GPU RTX 4060)..."
+        until ollama list >/dev/null 2>&1; do
+          sleep 2
+        done
+        echo "Загрузка 6 локальных моделей (<= 6B параметров)..."
+        ollama pull qwen3.5:4b
+        ollama pull qwen2.5:3b
+        ollama pull gemma3:4b
+        ollama pull ministral-3:3b
+        ollama pull phi4-mini
+        ollama pull llama3.2:3b
+        echo "Загрузка локальных моделей завершена."
+    restart: "no"
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: tz-bench-backend
+    dns:
+      - 77.88.8.8
+      - 8.8.8.8
+    ports:
+      - "8000:8000"
+    env_file:
+      - .env
+    environment:
+      - OLLAMA_BASE_URL=http://ollama:11434
+      - SAMPLE_FILES_DIR=/app/sample_files
+      - DATABASE_PATH=/app/data/benchmark.db
+      - MAX_FILE_CHARS=12000
+    volumes:
+      - ./sample_files:/app/sample_files:ro
+      - backend_data:/app/data
+    depends_on:
+      - ollama
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: tz-bench-frontend
+    ports:
+      - "3000:80"
+    depends_on:
+      - backend
+    restart: unless-stopped
+
+volumes:
+  ollama_data:
+  backend_data:
